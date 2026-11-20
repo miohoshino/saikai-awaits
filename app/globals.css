@@ -408,3 +408,25 @@ body{background:#edf2f5}
 
 /* クラブ内の動画 */
 .videoPreview{display:block;width:100%;max-height:60vh;margin-top:10px;border-radius:14px;background:#000}
+.videoRings{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 8px;scrollbar-width:none}
+.videoRing{flex:0 0 auto;width:84px;border:0;background:none;font:inherit;display:grid;justify-items:center;gap:4px;cursor:pointer;color:var(--ink)}
+.videoRingCover{width:72px;height:72px;border-radius:50%;overflow:hidden;background-size:cover;background-position:center;box-shadow:0 0 0 3px #fff,0 0 0 6px var(--pink)}
+.videoRingCover svg{width:100%;height:100%}
+.videoRing span{font-size:12px;font-weight:900;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.videoRing small{font-size:11px;color:var(--muted)}
+.videoRing:focus-visible{outline:3px solid var(--sun);outline-offset:2px;border-radius:12px}
+.videoPlayer{position:fixed;inset:0;z-index:100;background:#000;color:#fff;display:grid;grid-template-rows:auto auto 1fr auto;padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.videoBars{display:flex;gap:4px}
+.videoBars i{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.3)}
+.videoBars i.done,.videoBars i.now{background:#fff}
+.videoHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 2px}
+.videoHead div{display:grid;gap:2px;min-width:0}
+.videoHead b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.videoHead small{font-size:12px;opacity:.85}
+.videoHead button{border:0;background:rgba(255,255,255,.15);color:#fff;width:40px;height:40px;border-radius:50%;font-size:22px;cursor:pointer}
+.videoStage{display:grid;place-items:center;min-height:0}
+.videoStage video{max-width:100%;max-height:100%;border-radius:12px;background:#000}
+.videoMsg{margin:0;font-size:14px;opacity:.85;text-align:center}
+.videoNav{display:flex;justify-content:space-between;gap:10px;padding-top:10px}
+.videoNav button{flex:1;border:0;border-radius:999px;padding:12px;background:rgba(255,255,255,.15);color:#fff;font:inherit;font-weight:900;cursor:pointer}
+.videoNav button:disabled{opacity:.35;cursor:default}

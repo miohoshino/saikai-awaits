@@ -285,13 +285,94 @@ function videoDuration(file){
   });
 }
 
+// Live (under 24 hours) videos of the given clubs, oldest first. The database only returns
+// videos of clubs the viewer belongs to (運営 gets all; we still filter to the clubs asked for).
+function useClubVideos(clubIds,refresh=0){
+  const key=clubIds.join(",")+"#"+refresh;
+  const [videos,setVideos]=useState(null);
+  useEffect(()=>{
+    let alive=true;
+    (async()=>{
+      if(!clubIds.length){setVideos([]);return;}
+      const {data,error}=await supabase.from("club_videos").select("id,club_id,member_id,path,created_at,expires_at")
+        .in("club_id",clubIds).gt("expires_at",new Date().toISOString()).order("created_at",{ascending:true});
+      if(alive) setVideos(error?[]:data||[]);
+    })();
+    return ()=>{alive=false;};
+  },[key]);
+  return videos;
+}
+
+function timeLeft(expiresAt){
+  const ms=new Date(expiresAt)-Date.now();
+  if(ms<=0) return "まもなく消えます";
+  const h=Math.floor(ms/3600000);
+  return h>=1?`あと${h}時間`:`あと${Math.max(1,Math.ceil(ms/60000))}分`;
+}
+
+// Full-screen player for one club's videos. Links expire with the video (at most 1 hour).
+function VideoPlayer({club,videos,ctx,onClose}){
+  const {others,userId}=ctx;
+  const [i,setI]=useState(0);
+  const [src,setSrc]=useState("");
+  const [failed,setFailed]=useState(false);
+  const [gone,setGone]=useState(false);
+  const v=videos[i];
+  const who=v.member_id===userId?"あなた":others.find(p=>p.id===v.member_id)?.name||"メンバー";
+
+  useEffect(()=>{
+    let alive=true;
+    setSrc(""); setFailed(false); setGone(false);
+    const secs=Math.floor((new Date(v.expires_at)-Date.now())/1000);
+    if(secs<=0){setGone(true);return;}
+    supabase.storage.from(VIDEO_BUCKET).createSignedUrl(v.path,Math.min(secs,3600)).then(({data,error})=>{
+      if(!alive) return;
+      if(error||!data?.signedUrl) setGone(true); else setSrc(data.signedUrl);
+    });
+    return ()=>{alive=false;};
+  },[v.id]);
+
+  useEffect(()=>{
+    const onKey=e=>{if(e.key==="Escape")onClose();};
+    window.addEventListener("keydown",onKey);
+    return ()=>window.removeEventListener("keydown",onKey);
+  },[onClose]);
+
+  const next=()=>{if(i<videos.length-1)setI(i+1);else onClose();};
+  const prev=()=>{if(i>0)setI(i-1);};
+
+  return <div className="videoPlayer" role="dialog" aria-modal="true" aria-label={`${club.name}の動画`}>
+    <div className="videoBars" aria-hidden="true">{videos.map((x,k)=><i key={x.id} className={k<i?"done":k===i?"now":""}/>)}</div>
+    <header className="videoHead">
+      <div><b>{club.name}</b><small>{who} · {timeLeft(v.expires_at)} · {i+1} / {videos.length}</small></div>
+      <button onClick={onClose} aria-label="閉じる">×</button>
+    </header>
+    <div className="videoStage">
+      {gone ? <p className="videoMsg">この動画は見られなくなりました。</p>
+       : failed ? <p className="videoMsg">この端末では再生できません。</p>
+       : src ? <video key={v.id} src={src} autoPlay playsInline controls onEnded={next} onError={()=>setFailed(true)}/>
+       : <p className="videoMsg">読み込み中…</p>}
+    </div>
+    <footer className="videoNav">
+      <button onClick={prev} disabled={i===0}>‹ 前へ</button>
+      <button onClick={next}>{i<videos.length-1?"次へ ›":"閉じる"}</button>
+    </footer>
+  </div>;
+}
+
 function Videos({ctx}){
   const {clubs,clubMembers,userId,go}=ctx;
   const [posting,setPosting]=useState(false);
   const [notice,setNotice]=useState("");
   const myClubs=clubs.filter(c=>clubMembers.some(m=>m.club_id===c.id&&m.member_id===userId));
+  const [reload,setReload]=useState(0);
+  const videos=useClubVideos(myClubs.map(c=>c.id),reload);
+  const [playing,setPlaying]=useState(null);
+  const groups=myClubs.map(c=>({club:c,list:(videos||[]).filter(v=>v.club_id===c.id)}))
+    .filter(g=>g.list.length)
+    .sort((a,b)=>new Date(b.list[b.list.length-1].created_at)-new Date(a.list[a.list.length-1].created_at));
 
-  if(posting) return <VideoPost clubs={myClubs} userId={userId} onBack={()=>setPosting(false)} onPosted={()=>{setPosting(false);setNotice("投稿しました。24時間後に消えます。");}}/>;
+  if(posting) return <VideoPost clubs={myClubs} userId={userId} onBack={()=>setPosting(false)} onPosted={()=>{setPosting(false);setReload(x=>x+1);setNotice("投稿しました。24時間後に消えます。");}}/>;
 
   return <div className="popPage popScreen">
     <Confetti/>
@@ -305,8 +386,17 @@ function Videos({ctx}){
             <p>クラブに所属すると、動画を投稿できます。</p>
             <button className="popSmallBtn" onClick={()=>go("community")}>クラブを見る</button>
           </section>}
-      <p className="popEmpty">投稿した動画は、次の更新から見られるようになります。</p>
+      {videos===null ? <p className="popEmpty">読み込み中…</p>
+       : groups.length ? <div className="videoRings" aria-label="動画のあるクラブ">
+          {groups.map(({club,list})=><button key={club.id} className="videoRing" onClick={()=>setPlaying(club.id)}>
+            <ClubCover club={club} className="videoRingCover"/>
+            <span>{club.name}</span>
+            <small>{list.length}本</small>
+          </button>)}
+        </div>
+       : myClubs.length ? <p className="popEmpty">24時間以内の動画はありません。</p> : null}
     </div>
+    {playing&&(()=>{const g=groups.find(x=>x.club.id===playing);return g&&<VideoPlayer club={g.club} videos={g.list} ctx={ctx} onClose={()=>setPlaying(null)}/>;})()}
   </div>;
 }
 
@@ -1119,6 +1209,7 @@ function ClubPage({club,onBack,ctx}){
           <span className={club.minors_ok?"ok":""}>{club.minors_ok?"未成年OK":"大人のみ"}</span>
         </div>
       </section>
+      {joined&&<ClubVideosCard club={club} ctx={ctx}/>}
       {!joined&&<button className="popBtn" onClick={wantToJoin}>参加したい</button>}
 
       <h2 className="popSecHead popAnchor" ref={contactRef}>連絡・参加の方法</h2>
@@ -1155,6 +1246,20 @@ function ClubPage({club,onBack,ctx}){
       <p className="popUpdated">最終更新 {formatDay(club.updated_at)}</p>
     </div>
   </div>;
+}
+
+// Shown only to members of the club (the caller checks); the database also refuses others.
+function ClubVideosCard({club,ctx}){
+  const videos=useClubVideos([club.id]);
+  const [open,setOpen]=useState(false);
+  if(!videos) return null;
+  return <section className="popCard">
+    <h2>このクラブの動画<small>{videos.length}本・24時間で消えます</small></h2>
+    {videos.length
+      ? <button className="popSmallBtn" onClick={()=>setOpen(true)}>見る</button>
+      : <p className="popEmpty">24時間以内の動画はありません。</p>}
+    {open&&<VideoPlayer club={club} videos={videos} ctx={ctx} onClose={()=>setOpen(false)}/>}
+  </section>;
 }
 
 const DISTRICTS=["西彼町","西海町","大島町","崎戸町","大瀬戸町","市外・西海に関わる"];
