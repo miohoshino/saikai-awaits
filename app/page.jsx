@@ -8,7 +8,8 @@ const navItems=[
   ["home","ホーム","⌂"],
   ["people","つながる","♙"],
   ["community","クラブ","♧"],
-  ["me","マイページ","○"]
+  ["me","マイページ","○"],
+  ["videos","動画","▶"]
 ];
 
 const PEOPLE_CATEGORIES=["AI","釣り","音楽","芸術","地域のお店"];
@@ -250,6 +251,7 @@ export default function Page(){
         {tab==="home"&&<Home ctx={ctx} profile={profile} others={others}/>}
         {tab==="people"&&<People ctx={ctx} others={others}/>}
         {tab==="community"&&<Community ctx={ctx}/>}
+        {tab==="videos"&&<Videos ctx={ctx}/>}
         {tab==="me"&&<Me ctx={ctx} tagOptions={tagOptions} logout={logout} afterWithdraw={signOutAndReset} openAdmin={()=>setAdminOpen(true)} profile={profile} saveProfile={saveProfile} message={message}/>}
       </>}
       <nav className="bottomNav" aria-label="メインメニュー">
@@ -259,6 +261,116 @@ export default function Page(){
       </nav>
     </section>
   </main>;
+}
+
+// ---------------------------------------------------------------------------
+// Club videos (SPEC v0.2 4-8). Video only, no text. Seen only by the club's members and 運営,
+// gone after 24 hours. Step 3: posting. The list of videos comes in the next step.
+// ---------------------------------------------------------------------------
+
+const VIDEO_BUCKET="club-videos";
+const VIDEO_TYPES={"video/mp4":"mp4","video/webm":"webm","video/quicktime":"mov"};
+const MAX_VIDEO_BYTES=15*1024*1024;
+const MAX_VIDEO_SECONDS=15;
+
+function videoDuration(file){
+  return new Promise(resolve=>{
+    const url=URL.createObjectURL(file);
+    const v=document.createElement("video");
+    v.preload="metadata"; v.muted=true;
+    const done=d=>{URL.revokeObjectURL(url);resolve(d);};
+    v.onloadedmetadata=()=>done(Number.isFinite(v.duration)?v.duration:null);
+    v.onerror=()=>done(null);
+    v.src=url;
+  });
+}
+
+function Videos({ctx}){
+  const {clubs,clubMembers,userId,go}=ctx;
+  const [posting,setPosting]=useState(false);
+  const [notice,setNotice]=useState("");
+  const myClubs=clubs.filter(c=>clubMembers.some(m=>m.club_id===c.id&&m.member_id===userId));
+
+  if(posting) return <VideoPost clubs={myClubs} userId={userId} onBack={()=>setPosting(false)} onPosted={()=>{setPosting(false);setNotice("投稿しました。24時間後に消えます。");}}/>;
+
+  return <div className="popPage popScreen">
+    <Confetti/>
+    <div className="popStack">
+      <h1 className="popName">動画</h1>
+      <p className="popNote">所属しているクラブの中だけで見られる動画です。投稿から24時間で消えます。</p>
+      {notice&&<p className="popWarn" role="status">{notice}</p>}
+      {myClubs.length
+        ? <button className="popBtn" onClick={()=>{setNotice("");setPosting(true);}}>＋ 動画を投稿する</button>
+        : <section className="popCard popEmptyCard">
+            <p>クラブに所属すると、動画を投稿できます。</p>
+            <button className="popSmallBtn" onClick={()=>go("community")}>クラブを見る</button>
+          </section>}
+      <p className="popEmpty">投稿した動画は、次の更新から見られるようになります。</p>
+    </div>
+  </div>;
+}
+
+function VideoPost({clubs,userId,onBack,onPosted}){
+  const [clubId,setClubId]=useState(clubs.length===1?clubs[0].id:"");
+  const [file,setFile]=useState(null);
+  const [preview,setPreview]=useState("");
+  const [checking,setChecking]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+
+  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview);},[preview]);
+
+  async function pick(e){
+    const f=e.target.files?.[0];
+    e.target.value="";
+    if(!f) return;
+    setError(""); setFile(null); setPreview("");
+    if(!VIDEO_TYPES[f.type]){setError("動画を選んでください（mp4・webm・mov）。");return;}
+    if(f.size>MAX_VIDEO_BYTES){setError("15MBまでの動画を選んでください。");return;}
+    setChecking(true);
+    const d=await videoDuration(f);
+    setChecking(false);
+    if(d===null){setError("この動画は読み込めませんでした。別の動画を選んでください。");return;}
+    if(d>=MAX_VIDEO_SECONDS+1){setError("15秒までの動画を選んでください。");return;}
+    setFile(f); setPreview(URL.createObjectURL(f));
+  }
+
+  async function submit(){
+    if(!clubId||!file||busy) return;
+    setBusy(true); setError("");
+    const path=`${clubId}/${userId}/${Date.now()}-${Math.random().toString(36).slice(2,8)}.${VIDEO_TYPES[file.type]}`;
+    const {error:upErr}=await supabase.storage.from(VIDEO_BUCKET).upload(path,file,{contentType:file.type});
+    if(upErr){setBusy(false);setError("動画を送れませんでした。通信のよい場所で、もう一度お試しください。");return;}
+    const {error:insErr}=await supabase.from("club_videos").insert({club_id:clubId,path});
+    setBusy(false);
+    if(insErr){setError("投稿できませんでした。時間をおいてもう一度お試しください。");return;}
+    onPosted();
+  }
+
+  return <div className="popPage popScreen">
+    <Confetti/>
+    <header className="popTopBar"><button onClick={onBack} aria-label="戻る">‹</button></header>
+    <div className="popStack">
+      <h1 className="popName">動画を投稿する</h1>
+
+      <section className="popCard">
+        <h2>1. 投稿するクラブ</h2>
+        <div className="popChoice wrap" role="radiogroup" aria-label="投稿するクラブ">
+          {clubs.map(c=><button key={c.id} role="radio" aria-checked={clubId===c.id} className={clubId===c.id?"on":""} onClick={()=>setClubId(c.id)}>{c.name}</button>)}
+        </div>
+      </section>
+
+      <section className="popCard">
+        <h2>2. 動画<small>15秒・15MBまで</small></h2>
+        <label className="popSmallBtn">{checking?"確かめています…":file?"動画を選び直す":"動画を撮る・選ぶ"}<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={pick} disabled={checking||busy} hidden/></label>
+        {preview&&<video className="videoPreview" src={preview} controls playsInline muted/>}
+      </section>
+
+      <p className="popWarn">クラブのメンバーが見ます。映る人の了解を取ってから投稿してください。</p>
+      {error&&<p className="popWarn" role="alert">{error}</p>}
+      <button className="popBtn" disabled={!clubId||!file||busy||checking} onClick={submit}>{busy?"投稿しています…":"投稿する"}</button>
+    </div>
+  </div>;
 }
 
 // Pop confetti backdrop (new design, docs/mockups/redesign-v1.html).
