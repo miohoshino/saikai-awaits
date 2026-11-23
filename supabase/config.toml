@@ -420,3 +420,7 @@ verify_jwt = false
 
 [functions.ingest-saikai-news]
 verify_jwt = false
+
+# Club video cleanup is called by pg_cron with the x-cleanup-key header (checked in code).
+[functions.cleanup-club-videos]
+verify_jwt = false
