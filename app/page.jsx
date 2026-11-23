@@ -311,13 +311,18 @@ function timeLeft(expiresAt){
 }
 
 // Full-screen player for one club's videos. Links expire with the video (at most 1 hour).
-function VideoPlayer({club,videos,ctx,onClose}){
-  const {others,userId}=ctx;
+function VideoPlayer({club,videos:initial,ctx,onClose,onDeleted}){
+  const {others,userId,canEditClub}=ctx;
+  const [videos,setVideos]=useState(initial);
   const [i,setI]=useState(0);
+  const [deleting,setDeleting]=useState(false);
+  const [delError,setDelError]=useState("");
   const [src,setSrc]=useState("");
   const [failed,setFailed]=useState(false);
   const [gone,setGone]=useState(false);
-  const v=videos[i];
+  const v=videos[Math.min(i,videos.length-1)];
+  // Poster, club admin or 運営 (canEditClub covers the last two). The database checks again.
+  const canDelete=v&&(v.member_id===userId||canEditClub(club.id));
   const who=v.member_id===userId?"あなた":others.find(p=>p.id===v.member_id)?.name||"メンバー";
 
   useEffect(()=>{
@@ -341,6 +346,18 @@ function VideoPlayer({club,videos,ctx,onClose}){
   const next=()=>{if(i<videos.length-1)setI(i+1);else onClose();};
   const prev=()=>{if(i>0)setI(i-1);};
 
+  async function remove(){
+    if(deleting||!window.confirm("この動画を消しますか？元に戻せません。")) return;
+    setDeleting(true); setDelError("");
+    const {error}=await supabase.rpc("delete_club_video",{p_id:v.id});
+    setDeleting(false);
+    if(error){setDelError("消せませんでした。時間をおいてもう一度お試しください。");return;}
+    onDeleted?.();
+    const rest=videos.filter(x=>x.id!==v.id);
+    if(!rest.length){onClose();return;}
+    setVideos(rest); setI(Math.min(i,rest.length-1));
+  }
+
   return <div className="videoPlayer" role="dialog" aria-modal="true" aria-label={`${club.name}の動画`}>
     <div className="videoBars" aria-hidden="true">{videos.map((x,k)=><i key={x.id} className={k<i?"done":k===i?"now":""}/>)}</div>
     <header className="videoHead">
@@ -353,8 +370,10 @@ function VideoPlayer({club,videos,ctx,onClose}){
        : src ? <video key={v.id} src={src} autoPlay playsInline controls onEnded={next} onError={()=>setFailed(true)}/>
        : <p className="videoMsg">読み込み中…</p>}
     </div>
+    {delError&&<p className="videoMsg" role="alert">{delError}</p>}
     <footer className="videoNav">
       <button onClick={prev} disabled={i===0}>‹ 前へ</button>
+      {canDelete&&<button className="videoDelete" onClick={remove} disabled={deleting}>{deleting?"消しています…":"この動画を消す"}</button>}
       <button onClick={next}>{i<videos.length-1?"次へ ›":"閉じる"}</button>
     </footer>
   </div>;
@@ -396,7 +415,7 @@ function Videos({ctx}){
         </div>
        : myClubs.length ? <p className="popEmpty">24時間以内の動画はありません。</p> : null}
     </div>
-    {playing&&(()=>{const g=groups.find(x=>x.club.id===playing);return g&&<VideoPlayer club={g.club} videos={g.list} ctx={ctx} onClose={()=>setPlaying(null)}/>;})()}
+    {playing&&(()=>{const g=groups.find(x=>x.club.id===playing);return g&&<VideoPlayer club={g.club} videos={g.list} ctx={ctx} onClose={()=>setPlaying(null)} onDeleted={()=>setReload(x=>x+1)}/>;})()}
   </div>;
 }
 
@@ -1250,7 +1269,8 @@ function ClubPage({club,onBack,ctx}){
 
 // Shown only to members of the club (the caller checks); the database also refuses others.
 function ClubVideosCard({club,ctx}){
-  const videos=useClubVideos([club.id]);
+  const [reload,setReload]=useState(0);
+  const videos=useClubVideos([club.id],reload);
   const [open,setOpen]=useState(false);
   if(!videos) return null;
   return <section className="popCard">
@@ -1258,7 +1278,7 @@ function ClubVideosCard({club,ctx}){
     {videos.length
       ? <button className="popSmallBtn" onClick={()=>setOpen(true)}>見る</button>
       : <p className="popEmpty">24時間以内の動画はありません。</p>}
-    {open&&<VideoPlayer club={club} videos={videos} ctx={ctx} onClose={()=>setOpen(false)}/>}
+    {open&&<VideoPlayer club={club} videos={videos} ctx={ctx} onClose={()=>setOpen(false)} onDeleted={()=>setReload(x=>x+1)}/>}
   </section>;
 }
 

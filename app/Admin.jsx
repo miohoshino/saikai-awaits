@@ -14,7 +14,7 @@ const DETAIL_FIELDS={
 const ADMIN_ENTRY_COLUMNS="id,kind,status,origin,title,summary,body,area,tags,details,image_url,source_name,source_url,community_id,review_note,published_at,created_at,submitter:members!entries_submitted_by_fkey(name)";
 
 // Old news/event review tabs are hidden (out of spec); their data and EntryList code are kept.
-const TABS=[["clubs","クラブ"],["members","会員"],["tags","タグ"],["invites","招待コード"]];
+const TABS=[["clubs","クラブ"],["members","会員"],["videos","動画"],["tags","タグ"],["invites","招待コード"]];
 
 export default function Admin({onBack,onChanged,selfId}){
   const [tab,setTab]=useState("clubs");
@@ -27,6 +27,7 @@ export default function Admin({onBack,onChanged,selfId}){
     <section className="adminBody">
       {tab==="clubs"&&<ClubManager onChanged={onChanged}/>}
       {tab==="members"&&<MemberManager onChanged={onChanged} selfId={selfId}/>}
+      {tab==="videos"&&<VideoManager/>}
       {tab==="tags"&&<TagManager onChanged={onChanged}/>}
       {tab==="invites"&&<InviteManager/>}
     </section>
@@ -211,6 +212,60 @@ function InviteManager(){
         <button className="secondaryCta" onClick={()=>toggleRevoked(inv)}>{inv.revoked?"有効化":"無効化"}</button>
       </article>;
     })}</div>
+  </>;
+}
+
+// クラブ内の動画 (SPEC 4-7, 4-8): 運営 can watch and delete every club's videos.
+// Lists videos still within 24 hours; older ones are removed by the hourly cleanup.
+function VideoManager(){
+  const [videos,setVideos]=useState(null);
+  const [error,setError]=useState("");
+  const [busyId,setBusyId]=useState(null);
+  const [watching,setWatching]=useState(null);
+
+  async function load(){
+    const {data,error}=await supabase.from("club_videos")
+      .select("id,path,created_at,expires_at,club:clubs(name),member:members(name)")
+      .gt("expires_at",new Date().toISOString()).order("created_at",{ascending:false});
+    if(error){setError("動画を読み込めませんでした。");setVideos([]);return;}
+    setVideos(data||[]);
+  }
+  useEffect(()=>{load();},[]);
+
+  async function watch(v){
+    if(watching?.id===v.id){setWatching(null);return;}
+    const secs=Math.floor((new Date(v.expires_at)-Date.now())/1000);
+    const {data,error}=secs>0?await supabase.storage.from("club-videos").createSignedUrl(v.path,Math.min(secs,3600)):{error:true};
+    if(error||!data?.signedUrl){setError("この動画は開けませんでした。");return;}
+    setError(""); setWatching({id:v.id,src:data.signedUrl});
+  }
+
+  async function remove(v){
+    if(!window.confirm(`「${v.club?.name||"クラブ"}」の動画（${v.member?.name||"メンバー"}さん）を消しますか？元に戻せません。`)) return;
+    setBusyId(v.id);
+    const {error}=await supabase.rpc("delete_club_video",{p_id:v.id});
+    setBusyId(null);
+    if(error){setError("消せませんでした。");return;}
+    setError(""); if(watching?.id===v.id) setWatching(null); await load();
+  }
+
+  const left=v=>{const h=Math.floor((new Date(v.expires_at)-Date.now())/3600000);return h>=1?`あと${h}時間`:"まもなく消えます";};
+
+  return <>
+    {error&&<div className="inlineMessage">{error}</div>}
+    {videos===null ? <p className="emptyNote">読み込み中…</p>
+     : !videos.length ? <p className="emptyNote">24時間以内の動画はありません。</p>
+     : <div className="adminList">{videos.map(v=><article key={v.id} className="inviteRow adminRow">
+        <div>
+          <b>{v.club?.name||"（クラブ不明）"}</b>
+          <small>{v.member?.name||"（名前なし）"} · {formatDateTime(v.created_at)}投稿 · {left(v)}</small>
+        </div>
+        <div className="adminActions">
+          <button className="secondaryCta" onClick={()=>watch(v)}>{watching?.id===v.id?"閉じる":"見る"}</button>
+          <button className="secondaryCta dangerCta" disabled={busyId===v.id} onClick={()=>remove(v)}>消す</button>
+        </div>
+        {watching?.id===v.id&&<video className="adminVideo" src={watching.src} controls autoPlay playsInline/>}
+      </article>)}</div>}
   </>;
 }
 
