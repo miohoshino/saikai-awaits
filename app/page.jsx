@@ -996,7 +996,7 @@ function Withdraw({ctx,onBack,onDone}){
       <h1 className="popName">退会する</h1>
       <section className="popCard withdrawWarn">
         <h2>ご注意ください</h2>
-        <p>退会すると、あなたのプロフィール、属性タグ、よくいる場所、連絡先、所属がすべて消えます。元には戻せません。</p>
+        <p>退会すると、あなたのプロフィール、属性タグ、よくいる場所、連絡先、所属、投稿した動画がすべて消えます。元には戻せません。</p>
         <p>もう一度使うには、新しい招待コードが必要です。</p>
       </section>
 
@@ -1193,8 +1193,8 @@ function ClubPage({club,onBack,ctx}){
 
   async function leave(){
     const msg=lastAdmin
-      ? "あなたがやめると、このクラブの管理者がいなくなります。運営が代わりに管理します。所属をやめますか？"
-      : "このクラブの所属をやめますか？";
+      ? "あなたがやめると、このクラブの管理者がいなくなります。運営が代わりに管理します。このクラブに投稿したあなたの動画も消えます。所属をやめますか？"
+      : "このクラブの所属をやめますか？このクラブに投稿したあなたの動画も消えます。";
     if(!window.confirm(msg)) return;
     setBusy(true); setError(await leaveClub(club.id)); setBusy(false);
   }
