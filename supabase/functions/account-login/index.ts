@@ -1,4 +1,7 @@
 // ログインIDとパスワード (SPEC v0.3 3-1).
+// action "recover": before signing in, a member who forgot the password sets a new one with
+// the login ID and the secret answer (10 wrong in a row lock it for 3 hours; see
+// check_member_answer in migration 20261202000000).
 // action "register": a signed-in member adds a login ID, password and secret answer to their
 // own account, so they can sign in from other browsers. The password is kept by Supabase Auth
 // under a hidden address <id>@login.saikai-awaits.invalid (no email is collected or sent).
@@ -52,6 +55,23 @@ async function register(req: Request, body: Record<string, unknown>) {
   return reply({ ok: true, login_id: loginId });
 }
 
+async function recover(body: Record<string, unknown>) {
+  const loginId = String(body.login_id || "").trim().toLowerCase();
+  const password = String(body.password || "");
+  const answer = String(body.answer || "");
+  if (password.length < 8 || password.length > 72) return reply({ error: "invalid_password" }, 400);
+  if (!ID_RE.test(loginId) || !ANSWER_RE.test(answer)) return reply({ error: "wrong" }, 400);
+
+  const { data, error } = await admin.rpc("check_member_answer", { p_login_id: loginId, p_answer: answer });
+  if (error) throw new Error("check_member_answer: " + error.message);
+  if (data?.status === "locked") return reply({ error: "locked", until: data.until }, 423);
+  if (data?.status !== "ok") return reply({ error: "wrong" }, 400);
+
+  const { error: e2 } = await admin.auth.admin.updateUserById(data.member_id, { password });
+  if (e2) throw new Error("updateUserById: " + e2.message);
+  return reply({ ok: true });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply({ error: "method" }, 405);
@@ -59,6 +79,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return reply({ error: "bad_request" }, 400); }
   try {
     if (body.action === "register") return await register(req, body);
+    if (body.action === "recover") return await recover(body);
     return reply({ error: "unknown_action" }, 400);
   } catch (e) {
     console.error(e);

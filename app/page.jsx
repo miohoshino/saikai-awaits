@@ -63,6 +63,7 @@ export default function Page(){
   const [invite,setInvite]=useState("");
   const [gateMode,setGateMode]=useState("invite");
   const [login,setLogin]=useState({id:"",pw:""});
+  const [recover,setRecover]=useState({id:"",year:"",month:"",pw:"",pw2:""});
   const [clubs,setClubs]=useState([]);
   const [clubMembers,setClubMembers]=useState([]);
   const [profile,setProfile]=useState(null);
@@ -167,18 +168,46 @@ export default function Page(){
     const id=login.id.trim().toLowerCase();
     if(!id||!login.pw) return;
     setBusy(true); setMessage("");
-    const {data,error}=await supabase.auth.signInWithPassword({email:loginEmail(id),password:login.pw});
+    await signInWithId(id,login.pw,"IDかパスワードが違います。");
+  }
+
+  async function signInWithId(id,pw,wrongMessage){
+    const {data,error}=await supabase.auth.signInWithPassword({email:loginEmail(id),password:pw});
     if(error){
       setBusy(false);
-      setMessage(error.status===429||/rate|too many/i.test(error.message||"")?"しばらく待ってからお試しください。":"IDかパスワードが違います。");
+      setMessage(error.status===429||/rate|too many/i.test(error.message||"")?"しばらく待ってからお試しください。":wrongMessage);
       return;
     }
     const uid=data.user.id;
     const member=await loadProfile(uid);
     if(!member){await supabase.auth.signOut().catch(()=>{});setBusy(false);setMessage("このアカウントは使えなくなっています。");return;}
-    setUserId(uid); setLogin({id:"",pw:""});
+    setUserId(uid); setLogin({id:"",pw:""}); setRecover({id:"",year:"",month:"",pw:"",pw2:""}); setGateMode("invite");
     await loadAll(uid);
     setBusy(false);
+  }
+
+  // Forgot password: login ID + secret answer → new password (SPEC 3-1; 10 wrong in a row lock it for 3 hours).
+  async function recoverWithAnswer(){
+    const id=recover.id.trim().toLowerCase();
+    if(!id||!recover.year||!recover.month){setMessage("ログインIDと、秘密の質問の答え（年と月）を入れてください。");return;}
+    if(recover.pw.length<8){setMessage("新しいパスワードは8文字以上にしてください。");return;}
+    if(recover.pw!==recover.pw2){setMessage("2つのパスワードが同じではありません。");return;}
+    setBusy(true); setMessage("");
+    const answer=`${recover.year}-${String(recover.month).padStart(2,"0")}`;
+    const {data,error}=await supabase.functions.invoke("account-login",{body:{action:"recover",login_id:id,answer,password:recover.pw}});
+    if(error){
+      let body={};
+      try{body=await error.context.json();}catch{}
+      setBusy(false);
+      if(body.error==="locked"){
+        const t=new Date(body.until);
+        setMessage(`秘密の質問で入れるのは ${t.getMonth()+1}月${t.getDate()}日 ${t.getHours()}時${String(t.getMinutes()).padStart(2,"0")}分 からです。急ぐときは運営に連絡してください。`);
+      }else if(body.error==="invalid_password") setMessage("新しいパスワードは8〜72文字にしてください。");
+      else if(body.error==="wrong") setMessage("IDか答えが違います。10回続けて間違えると、3時間はこの方法で入れなくなります。");
+      else setMessage("うまくいきませんでした。時間をおいてもう一度お試しください。");
+      return;
+    }
+    await signInWithId(id,recover.pw,"パスワードは変わりました。「IDとパスワードでログイン」から入ってください。");
   }
 
   async function logout(){
@@ -248,6 +277,24 @@ export default function Page(){
               <button disabled={busy||!invite.trim()}>{busy?"確認中…":"入る"}</button>
               {message&&<div className="gateMessage" role="alert">{message}</div>}
             </form>
+          : gateMode==="recover"
+          ? <form className="gateCode" onSubmit={e=>{e.preventDefault();recoverWithAnswer();}}>
+              <b className="gateFormTitle">パスワードを決め直す</b>
+              <label htmlFor="recId">ログインID</label>
+              <input id="recId" name="username" value={recover.id} onChange={e=>setRecover(f=>({...f,id:e.target.value}))} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus/>
+              <label>秘密の質問：あなたが西海市に初めて来た年月は？</label>
+              <div className="gateAnswer">
+                <select value={recover.year} onChange={e=>setRecover(f=>({...f,year:e.target.value}))} aria-label="年"><option value="">年</option>{answerYears().map(y=><option key={y} value={y}>{y}年</option>)}</select>
+                <select value={recover.month} onChange={e=>setRecover(f=>({...f,month:e.target.value}))} aria-label="月"><option value="">月</option>{Array.from({length:12},(_,k)=><option key={k+1} value={k+1}>{k+1}月</option>)}</select>
+              </div>
+              <small className="gateHint">西海市生まれの人は生まれた年月、住んでいない人は初めて訪れた年月です。</small>
+              <label htmlFor="recPw">新しいパスワード（8文字以上）</label>
+              <input id="recPw" type="password" value={recover.pw} onChange={e=>setRecover(f=>({...f,pw:e.target.value}))} autoComplete="new-password"/>
+              <label htmlFor="recPw2">新しいパスワード（確認のため、もう一度）</label>
+              <input id="recPw2" type="password" value={recover.pw2} onChange={e=>setRecover(f=>({...f,pw2:e.target.value}))} autoComplete="new-password"/>
+              <button disabled={busy}>{busy?"確認中…":"決め直して入る"}</button>
+              {message&&<div className="gateMessage" role="alert">{message}</div>}
+            </form>
           : <form className="gateCode" onSubmit={e=>{e.preventDefault();enterWithId();}}>
               <label htmlFor="loginId">ログインID</label>
               <input id="loginId" name="username" value={login.id} onChange={e=>setLogin(l=>({...l,id:e.target.value}))} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus/>
@@ -256,6 +303,8 @@ export default function Page(){
               <button disabled={busy||!login.id.trim()||!login.pw}>{busy?"確認中…":"ログイン"}</button>
               {message&&<div className="gateMessage" role="alert">{message}</div>}
             </form>}
+        {gateMode==="login"&&<button type="button" className="gateSwitch" onClick={()=>{setMessage("");setRecover(f=>({...f,id:login.id}));setGateMode("recover");}}>パスワードを忘れた方</button>}
+        {gateMode==="recover"&&<button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode("login");}}>IDとパスワードでログイン</button>}
         <button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode(m=>m==="invite"?"login":"invite");}}>
           {gateMode==="invite"?"IDとパスワードでログイン":"招待コードで入る（はじめての方）"}
         </button>
@@ -1000,6 +1049,8 @@ function Me({ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,m
 // ---------------------------------------------------------------------------
 const LOGIN_DOMAIN="login.saikai-awaits.invalid";
 const loginEmail=id=>`${id.trim().toLowerCase()}@${LOGIN_DOMAIN}`;
+// Years for the secret question (newest first).
+function answerYears(){const y=new Date().getFullYear();return Array.from({length:y-1925},(_,k)=>y-k);}
 
 // Error code from the account-login function (it answers non-2xx with {error}).
 async function accountLogin(body){
@@ -1025,8 +1076,7 @@ function LoginCard({loginId,notice,onOpen}){
 }
 
 function LoginSetup({onBack,onDone}){
-  const thisYear=new Date().getFullYear();
-  const years=Array.from({length:thisYear-1925},(_,k)=>thisYear-k);
+  const years=answerYears();
   const [form,setForm]=useState({id:"",pw:"",pw2:"",year:"",month:""});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
