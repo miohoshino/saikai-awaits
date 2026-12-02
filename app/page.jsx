@@ -1017,7 +1017,8 @@ function Me({ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,m
     return ()=>{alive=false;};
   },[profile?.id]);
 
-  if(loginSetup) return <LoginSetup onBack={()=>setLoginSetup(false)} onDone={id=>{setLoginId(id);setLoginSetup(false);setLoginNotice("登録しました。ほかのブラウザや端末からも、このIDとパスワードで入れます。");}}/>;
+  if(loginSetup==="register") return <LoginSetup onBack={()=>setLoginSetup(false)} onDone={id=>{setLoginId(id);setLoginSetup(false);setLoginNotice("登録しました。ほかのブラウザや端末からも、このIDとパスワードで入れます。");}}/>;
+  if(loginSetup==="password"||loginSetup==="answer") return <LoginChange kind={loginSetup} loginId={loginId} onBack={()=>setLoginSetup(false)} onDone={msg=>{setLoginSetup(false);setLoginNotice(msg);}}/>;
 
   if(withdrawing) return <Withdraw ctx={ctx} onBack={()=>setWithdrawing(false)} onDone={afterWithdraw}/>;
 
@@ -1038,7 +1039,7 @@ function Me({ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,m
     </div>
     {message&&<p className="popWarn" role="alert">{message}</p>}
   </>} bottom={<>
-    <LoginCard loginId={loginId} notice={loginNotice} onOpen={()=>{setLoginNotice("");setLoginSetup(true);}}/>
+    <LoginCard loginId={loginId} notice={loginNotice} onOpen={mode=>{setLoginNotice("");setLoginSetup(mode);}}/>
     <MeFooter logout={logout} withdraw={()=>setWithdrawing(true)}/>
   </>}/>;
 }
@@ -1067,12 +1068,86 @@ function LoginCard({loginId,notice,onOpen}){
     <h2>ほかの端末から入れるようにする</h2>
     {notice&&<p className="popWarn" role="status">{notice}</p>}
     {loginId
-      ? <p className="popNote">登録済み：ID <b>{loginId}</b></p>
+      ? <>
+          <p className="popNote">登録済み：ID <b>{loginId}</b></p>
+          <div className="popMeBar">
+            <button className="popSmallBtn ghost" onClick={()=>onOpen("password")}>パスワードを変える</button>
+            <button className="popSmallBtn ghost" onClick={()=>onOpen("answer")}>秘密の質問の答えを変える</button>
+          </div>
+        </>
       : <>
           <p className="popNote">ログインIDとパスワードを登録すると、ほかのブラウザやスマホからも、このアカウントに入れます。登録しないままだと、このブラウザでしか使えません。</p>
-          <button className="popSmallBtn" onClick={onOpen}>登録する</button>
+          <button className="popSmallBtn" onClick={()=>onOpen("register")}>登録する</button>
         </>}
   </section>;
+}
+
+// Change the password or the secret answer (SPEC 3-1). The current password is asked first.
+function LoginChange({kind,loginId,onBack,onDone}){
+  const [form,setForm]=useState({cur:"",pw:"",pw2:"",year:"",month:""});
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const isPw=kind==="password";
+
+  async function submit(e){
+    e.preventDefault();
+    if(!form.cur){setError("今のパスワードを入れてください。");return;}
+    const body={action:"change",kind,current_password:form.cur};
+    if(isPw){
+      if(form.pw.length<8){setError("新しいパスワードは8文字以上にしてください。");return;}
+      if(form.pw!==form.pw2){setError("2つのパスワードが同じではありません。");return;}
+      body.password=form.pw;
+    }else{
+      if(!form.year||!form.month){setError("新しい答え（年と月）を選んでください。");return;}
+      body.answer=`${form.year}-${String(form.month).padStart(2,"0")}`;
+    }
+    setBusy(true); setError("");
+    const res=await accountLogin(body);
+    if(res.error){
+      setBusy(false);
+      setError({wrong_password:"今のパスワードが違います。",rate_limited:"しばらく待ってからお試しください。",invalid_password:"新しいパスワードは8〜72文字にしてください。"}[res.error]||"変えられませんでした。時間をおいてもう一度お試しください。");
+      return;
+    }
+    if(isPw){
+      // A new password ends every sign-in, this one included, so sign in again right away.
+      const {error:signErr}=await supabase.auth.signInWithPassword({email:loginEmail(loginId),password:form.pw});
+      setBusy(false);
+      if(signErr){setError("パスワードは変わりましたが、続けて入れませんでした。画面を読み込み直して、新しいパスワードで入ってください。");return;}
+      onDone("パスワードを変えました。ほかの端末では、新しいパスワードで入り直してください。");
+    }else{
+      setBusy(false);
+      onDone("秘密の質問の答えを変えました。");
+    }
+  }
+
+  return <div className="popPage popScreen">
+    <Confetti/>
+    <header className="popTopBar"><button onClick={onBack} aria-label="戻る">‹</button></header>
+    <form className="popForm popStack" onSubmit={submit}>
+      <h1 className="popName">{isPw?"パスワードを変える":"秘密の質問の答えを変える"}</h1>
+      <section className="popCard">
+        <input type="text" name="username" value={loginId||""} autoComplete="username" readOnly hidden/>
+        <label className="popField">今のパスワード<input type="password" value={form.cur} onChange={e=>set("cur",e.target.value)} autoComplete="current-password" required/></label>
+      </section>
+      {isPw
+        ? <section className="popCard">
+            <label className="popField">新しいパスワード<input type="password" value={form.pw} onChange={e=>set("pw",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/><span className="popHint">8文字以上。ほかの人には教えないでください。変えると、ほかの端末ではログインが切れます。</span></label>
+            <label className="popField">新しいパスワード（確認のため、もう一度）<input type="password" value={form.pw2} onChange={e=>set("pw2",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/></label>
+          </section>
+        : <section className="popCard">
+            <h2>秘密の質問</h2>
+            <p className="popNote">あなたが西海市に初めて来た年月は？（西暦〇年〇月）</p>
+            <div className="loginAnswer">
+              <select className="popSelect" value={form.year} onChange={e=>set("year",e.target.value)} aria-label="年" required><option value="">年</option>{answerYears().map(y=><option key={y} value={y}>{y}年</option>)}</select>
+              <select className="popSelect" value={form.month} onChange={e=>set("month",e.target.value)} aria-label="月" required><option value="">月</option>{Array.from({length:12},(_,k)=><option key={k+1} value={k+1}>{k+1}月</option>)}</select>
+            </div>
+            <p className="popHint">西海市生まれの人は生まれた年月、住んでいない人は初めて訪れた年月を選んでください。答えは本人以外（運営も含む）見られません。</p>
+          </section>}
+      {error&&<p className="popWarn" role="alert">{error}</p>}
+      <button className="popBtn" disabled={busy}>{busy?"変えています…":"変える"}</button>
+    </form>
+  </div>;
 }
 
 function LoginSetup({onBack,onDone}){

@@ -2,6 +2,8 @@
 // action "recover": before signing in, a member who forgot the password sets a new one with
 // the login ID and the secret answer (10 wrong in a row lock it for 3 hours; see
 // check_member_answer in migration 20261202000000).
+// action "change": a signed-in member changes their password or secret answer; the current
+// password is checked first.
 // action "register": a signed-in member adds a login ID, password and secret answer to their
 // own account, so they can sign in from other browsers. The password is kept by Supabase Auth
 // under a hidden address <id>@login.saikai-awaits.invalid (no email is collected or sent).
@@ -10,6 +12,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 
 export const LOGIN_DOMAIN = "login.saikai-awaits.invalid";
@@ -55,6 +58,39 @@ async function register(req: Request, body: Record<string, unknown>) {
   return reply({ ok: true, login_id: loginId });
 }
 
+async function signedInUser(req: Request) {
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const { data: { user } } = await admin.auth.getUser(token);
+  return user;
+}
+
+async function change(req: Request, body: Record<string, unknown>) {
+  const user = await signedInUser(req);
+  if (!user?.email?.endsWith("@" + LOGIN_DOMAIN)) return reply({ error: "not_signed_in" }, 401);
+
+  // Check the current password with a throwaway sign-in, then end only that sign-in.
+  const check = createClient(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error: pwErr } = await check.auth.signInWithPassword({ email: user.email, password: String(body.current_password || "") });
+  if (pwErr) return reply({ error: pwErr.status === 429 ? "rate_limited" : "wrong_password" }, pwErr.status === 429 ? 429 : 400);
+  await check.auth.signOut({ scope: "local" });
+
+  if (body.kind === "password") {
+    const password = String(body.password || "");
+    if (password.length < 8 || password.length > 72) return reply({ error: "invalid_password" }, 400);
+    const { error } = await admin.auth.admin.updateUserById(user.id, { password });
+    if (error) throw new Error("updateUserById: " + error.message);
+    return reply({ ok: true });
+  }
+  if (body.kind === "answer") {
+    const answer = String(body.answer || "");
+    if (!ANSWER_RE.test(answer)) return reply({ error: "invalid_answer" }, 400);
+    const { error } = await admin.rpc("set_member_answer", { p_member: user.id, p_answer: answer });
+    if (error) throw new Error("set_member_answer: " + error.message);
+    return reply({ ok: true });
+  }
+  return reply({ error: "bad_request" }, 400);
+}
+
 async function recover(body: Record<string, unknown>) {
   const loginId = String(body.login_id || "").trim().toLowerCase();
   const password = String(body.password || "");
@@ -80,6 +116,7 @@ Deno.serve(async (req) => {
   try {
     if (body.action === "register") return await register(req, body);
     if (body.action === "recover") return await recover(body);
+    if (body.action === "change") return await change(req, body);
     return reply({ error: "unknown_action" }, 400);
   } catch (e) {
     console.error(e);
