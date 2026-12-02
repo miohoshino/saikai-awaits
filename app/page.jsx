@@ -925,7 +925,17 @@ function PopChoice({label,value,onChange,options}){
 function Me({ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,message}){
   const [editing,setEditing]=useState(false);
   const [withdrawing,setWithdrawing]=useState(false);
+  const [loginSetup,setLoginSetup]=useState(false);
+  const [loginId,setLoginId]=useState(undefined);
+  const [loginNotice,setLoginNotice]=useState("");
   const person=toPerson(profile||{});
+  useEffect(()=>{
+    let alive=true;
+    supabase.rpc("my_login_id").then(({data,error})=>{if(alive)setLoginId(error?null:data||null);});
+    return ()=>{alive=false;};
+  },[profile?.id]);
+
+  if(loginSetup) return <LoginSetup onBack={()=>setLoginSetup(false)} onDone={id=>{setLoginId(id);setLoginSetup(false);setLoginNotice("登録しました。ほかのブラウザや端末からも、このIDとパスワードで入れます。");}}/>;
 
   if(withdrawing) return <Withdraw ctx={ctx} onBack={()=>setWithdrawing(false)} onDone={afterWithdraw}/>;
 
@@ -945,7 +955,95 @@ function Me({ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,m
       {profile?.role==="admin"&&<button className="popSmallBtn ghost" onClick={openAdmin}>運営メニュー</button>}
     </div>
     {message&&<p className="popWarn" role="alert">{message}</p>}
-  </>} bottom={<MeFooter logout={logout} withdraw={()=>setWithdrawing(true)}/>}/>;
+  </>} bottom={<>
+    <LoginCard loginId={loginId} notice={loginNotice} onOpen={()=>{setLoginNotice("");setLoginSetup(true);}}/>
+    <MeFooter logout={logout} withdraw={()=>setWithdrawing(true)}/>
+  </>}/>;
+}
+
+// ---------------------------------------------------------------------------
+// ログインIDとパスワード (SPEC v0.3 3-1). Optional; minors the same as adults. No email is collected:
+// the account gets a hidden address <id>@LOGIN_DOMAIN that only the sign-in uses.
+// ---------------------------------------------------------------------------
+const LOGIN_DOMAIN="login.saikai-awaits.invalid";
+const loginEmail=id=>`${id.trim().toLowerCase()}@${LOGIN_DOMAIN}`;
+
+// Error code from the account-login function (it answers non-2xx with {error}).
+async function accountLogin(body){
+  const {data,error}=await supabase.functions.invoke("account-login",{body});
+  if(!error) return {data};
+  let code="failed";
+  try{code=(await error.context.json()).error||code;}catch{}
+  return {error:code};
+}
+
+function LoginCard({loginId,notice,onOpen}){
+  if(loginId===undefined) return null;
+  return <section className="popCard">
+    <h2>ほかの端末から入れるようにする</h2>
+    {notice&&<p className="popWarn" role="status">{notice}</p>}
+    {loginId
+      ? <p className="popNote">登録済み：ID <b>{loginId}</b></p>
+      : <>
+          <p className="popNote">ログインIDとパスワードを登録すると、ほかのブラウザやスマホからも、このアカウントに入れます。登録しないままだと、このブラウザでしか使えません。</p>
+          <button className="popSmallBtn" onClick={onOpen}>登録する</button>
+        </>}
+  </section>;
+}
+
+function LoginSetup({onBack,onDone}){
+  const thisYear=new Date().getFullYear();
+  const years=Array.from({length:thisYear-1925},(_,k)=>thisYear-k);
+  const [form,setForm]=useState({id:"",pw:"",pw2:"",year:"",month:""});
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+
+  async function submit(e){
+    e.preventDefault();
+    const id=form.id.trim().toLowerCase();
+    if(!/^[a-z0-9]{4,20}$/.test(id)){setError("ログインIDは、半角の英字と数字で4〜20文字にしてください。");return;}
+    if(form.pw.length<8){setError("パスワードは8文字以上にしてください。");return;}
+    if(form.pw!==form.pw2){setError("2つのパスワードが同じではありません。");return;}
+    if(!form.year||!form.month){setError("秘密の質問の答え（年と月）を選んでください。");return;}
+    setBusy(true); setError("");
+    const answer=`${form.year}-${String(form.month).padStart(2,"0")}`;
+    const res=await accountLogin({action:"register",login_id:id,password:form.pw,answer});
+    if(res.error){
+      setBusy(false);
+      setError({id_taken:"このIDはほかの人が使っています。別のIDにしてください。",already_registered:"すでに登録しています。",invalid_id:"ログインIDは、半角の英字と数字で4〜20文字にしてください。",invalid_password:"パスワードは8〜72文字にしてください。"}[res.error]||"登録できませんでした。時間をおいてもう一度お試しください。");
+      return;
+    }
+    // Setting a password ends the current sign-in, so sign in again with the new ID right away.
+    const {error:signErr}=await supabase.auth.signInWithPassword({email:loginEmail(id),password:form.pw});
+    setBusy(false);
+    if(signErr){setError("登録はできましたが、続けて入れませんでした。画面を読み込み直して、IDとパスワードで入ってください。");return;}
+    onDone(id);
+  }
+
+  return <div className="popPage popScreen">
+    <Confetti/>
+    <header className="popTopBar"><button onClick={onBack} aria-label="戻る">‹</button></header>
+    <form className="popForm popStack" onSubmit={submit}>
+      <h1 className="popName">ほかの端末から入れるようにする</h1>
+      <section className="popCard">
+        <label className="popField">ログインID<input value={form.id} onChange={e=>set("id",e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={20} required/><span className="popHint">半角の英字と数字で4〜20文字。ほかの人には見えません。</span></label>
+        <label className="popField">パスワード<input type="password" value={form.pw} onChange={e=>set("pw",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/><span className="popHint">8文字以上。運営も見られません。</span></label>
+        <label className="popField">パスワード（確認のため、もう一度）<input type="password" value={form.pw2} onChange={e=>set("pw2",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/></label>
+      </section>
+      <section className="popCard">
+        <h2>秘密の質問</h2>
+        <p className="popNote">あなたが西海市に初めて来た年月は？（西暦〇年〇月）</p>
+        <div className="loginAnswer">
+          <select className="popSelect" value={form.year} onChange={e=>set("year",e.target.value)} aria-label="年" required><option value="">年</option>{years.map(y=><option key={y} value={y}>{y}年</option>)}</select>
+          <select className="popSelect" value={form.month} onChange={e=>set("month",e.target.value)} aria-label="月" required><option value="">月</option>{Array.from({length:12},(_,k)=><option key={k+1} value={k+1}>{k+1}月</option>)}</select>
+        </div>
+        <p className="popHint">西海市生まれの人は生まれた年月、住んでいない人は初めて訪れた年月を選んでください。パスワードを忘れたときに使います。答えは本人以外（運営も含む）見られません。</p>
+      </section>
+      {error&&<p className="popWarn" role="alert">{error}</p>}
+      <button className="popBtn" disabled={busy}>{busy?"登録しています…":"登録する"}</button>
+    </form>
+  </div>;
 }
 
 function MeFooter({logout,withdraw}){

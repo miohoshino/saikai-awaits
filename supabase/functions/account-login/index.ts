@@ -1,0 +1,67 @@
+// ログインIDとパスワード (SPEC v0.3 3-1).
+// action "register": a signed-in member adds a login ID, password and secret answer to their
+// own account, so they can sign in from other browsers. The password is kept by Supabase Auth
+// under a hidden address <id>@login.saikai-awaits.invalid (no email is collected or sent).
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+
+export const LOGIN_DOMAIN = "login.saikai-awaits.invalid";
+const ID_RE = /^[a-z0-9]{4,20}$/;
+const ANSWER_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const reply = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+async function register(req: Request, body: Record<string, unknown>) {
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const { data: { user } } = await admin.auth.getUser(token);
+  if (!user) return reply({ error: "not_signed_in" }, 401);
+
+  const loginId = String(body.login_id || "").trim().toLowerCase();
+  const password = String(body.password || "");
+  const answer = String(body.answer || "");
+  if (!ID_RE.test(loginId)) return reply({ error: "invalid_id" }, 400);
+  if (password.length < 8 || password.length > 72) return reply({ error: "invalid_password" }, 400);
+  if (!ANSWER_RE.test(answer)) return reply({ error: "invalid_answer" }, 400);
+
+  const { data: member } = await admin.from("members").select("id").eq("id", user.id).maybeSingle();
+  if (!member) return reply({ error: "not_member" }, 403);
+  const { data: existing } = await admin.from("member_logins").select("member_id").eq("member_id", user.id).maybeSingle();
+  if (existing) return reply({ error: "already_registered" }, 409);
+
+  const { error: e1 } = await admin.rpc("create_member_login", { p_member: user.id, p_login_id: loginId, p_answer: answer });
+  if (e1) return reply({ error: e1.code === "23505" ? "id_taken" : "failed" }, e1.code === "23505" ? 409 : 500);
+
+  const { error: e2 } = await admin.auth.admin.updateUserById(user.id, {
+    email: `${loginId}@${LOGIN_DOMAIN}`, password, email_confirm: true,
+  });
+  if (e2) {
+    console.error("updateUserById", e2.message);
+    await admin.from("member_logins").delete().eq("member_id", user.id);
+    return reply({ error: "failed" }, 500);
+  }
+  return reply({ ok: true, login_id: loginId });
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return reply({ error: "method" }, 405);
+  let body: Record<string, unknown> = {};
+  try { body = await req.json(); } catch { return reply({ error: "bad_request" }, 400); }
+  try {
+    if (body.action === "register") return await register(req, body);
+    return reply({ error: "unknown_action" }, 400);
+  } catch (e) {
+    console.error(e);
+    return reply({ error: "failed" }, 500);
+  }
+});

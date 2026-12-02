@@ -432,3 +432,6 @@ body{background:#edf2f5}
 .videoNav button:disabled{opacity:.35;cursor:default}
 .videoNav button.videoDelete{flex:1.2;background:rgba(229,72,77,.85)}
 .adminVideo{grid-column:1/-1;width:100%;max-height:60vh;border-radius:12px;background:#000}
+
+/* ログインIDとパスワード */
+.loginAnswer{display:grid;grid-template-columns:1.3fr 1fr;gap:8px}

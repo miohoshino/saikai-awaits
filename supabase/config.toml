@@ -424,3 +424,8 @@ verify_jwt = false
 # Club video cleanup is called by pg_cron with the x-cleanup-key header (checked in code).
 [functions.cleanup-club-videos]
 verify_jwt = false
+
+# Login ID / password (SPEC 3-1). Some actions (password reset) are used before signing in,
+# so the function checks the user token itself where needed.
+[functions.account-login]
+verify_jwt = false
