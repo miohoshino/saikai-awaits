@@ -435,3 +435,5 @@ body{background:#edf2f5}
 
 /* ログインIDとパスワード */
 .loginAnswer{display:grid;grid-template-columns:1.3fr 1fr;gap:8px}
+.gateSwitch{margin-top:12px;border:0;background:none;font:inherit;font-size:13px;font-weight:900;color:#0d2b4e;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:8px}
+.gateSwitch:focus-visible{outline:3px solid #ffcf2e;outline-offset:2px;border-radius:8px}

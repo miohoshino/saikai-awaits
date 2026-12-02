@@ -61,6 +61,8 @@ function Avatar({person,size=54}){
 export default function Page(){
   const [userId,setUserId]=useState("");
   const [invite,setInvite]=useState("");
+  const [gateMode,setGateMode]=useState("invite");
+  const [login,setLogin]=useState({id:"",pw:""});
   const [clubs,setClubs]=useState([]);
   const [clubMembers,setClubMembers]=useState([]);
   const [profile,setProfile]=useState(null);
@@ -160,6 +162,25 @@ export default function Page(){
     setBusy(false);
   }
 
+  // Sign in from any browser with the login ID and password (SPEC 3-1).
+  async function enterWithId(){
+    const id=login.id.trim().toLowerCase();
+    if(!id||!login.pw) return;
+    setBusy(true); setMessage("");
+    const {data,error}=await supabase.auth.signInWithPassword({email:loginEmail(id),password:login.pw});
+    if(error){
+      setBusy(false);
+      setMessage(error.status===429||/rate|too many/i.test(error.message||"")?"しばらく待ってからお試しください。":"IDかパスワードが違います。");
+      return;
+    }
+    const uid=data.user.id;
+    const member=await loadProfile(uid);
+    if(!member){await supabase.auth.signOut().catch(()=>{});setBusy(false);setMessage("このアカウントは使えなくなっています。");return;}
+    setUserId(uid); setLogin({id:"",pw:""});
+    await loadAll(uid);
+    setBusy(false);
+  }
+
   async function logout(){
     if(!window.confirm("ログアウトすると、この端末からは同じアカウントに戻れなくなります。本当にログアウトしますか？")) return;
     await signOutAndReset();
@@ -220,12 +241,24 @@ export default function Page(){
       <section className="gateInner">
         <h1 className="gateLogo">SAIKAI<span>AWAITS</span></h1>
         <p className="gateTagline"><span>ここで会おう。</span><span>ここから探そう。</span></p>
-        <form className="gateCode" onSubmit={e=>{e.preventDefault();enter();}}>
-          <label htmlFor="invite">招待コード</label>
-          <input id="invite" value={invite} onChange={e=>setInvite(e.target.value)} placeholder="saikai-xxxx" autoComplete="off" autoFocus/>
-          <button disabled={busy||!invite.trim()}>{busy?"確認中…":"入る"}</button>
-          {message&&<div className="gateMessage">{message}</div>}
-        </form>
+        {gateMode==="invite"
+          ? <form className="gateCode" onSubmit={e=>{e.preventDefault();enter();}}>
+              <label htmlFor="invite">招待コード</label>
+              <input id="invite" value={invite} onChange={e=>setInvite(e.target.value)} placeholder="saikai-xxxx" autoComplete="off" autoFocus/>
+              <button disabled={busy||!invite.trim()}>{busy?"確認中…":"入る"}</button>
+              {message&&<div className="gateMessage" role="alert">{message}</div>}
+            </form>
+          : <form className="gateCode" onSubmit={e=>{e.preventDefault();enterWithId();}}>
+              <label htmlFor="loginId">ログインID</label>
+              <input id="loginId" name="username" value={login.id} onChange={e=>setLogin(l=>({...l,id:e.target.value}))} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus/>
+              <label htmlFor="loginPw">パスワード</label>
+              <input id="loginPw" name="password" type="password" value={login.pw} onChange={e=>setLogin(l=>({...l,pw:e.target.value}))} autoComplete="current-password"/>
+              <button disabled={busy||!login.id.trim()||!login.pw}>{busy?"確認中…":"ログイン"}</button>
+              {message&&<div className="gateMessage" role="alert">{message}</div>}
+            </form>}
+        <button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode(m=>m==="invite"?"login":"invite");}}>
+          {gateMode==="invite"?"IDとパスワードでログイン":"招待コードで入る（はじめての方）"}
+        </button>
       </section>
     </main>;
   }
@@ -1028,7 +1061,7 @@ function LoginSetup({onBack,onDone}){
       <h1 className="popName">ほかの端末から入れるようにする</h1>
       <section className="popCard">
         <label className="popField">ログインID<input value={form.id} onChange={e=>set("id",e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={20} required/><span className="popHint">半角の英字と数字で4〜20文字。ほかの人には見えません。</span></label>
-        <label className="popField">パスワード<input type="password" value={form.pw} onChange={e=>set("pw",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/><span className="popHint">8文字以上。運営も見られません。</span></label>
+        <label className="popField">パスワード<input type="password" value={form.pw} onChange={e=>set("pw",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/><span className="popHint">8文字以上。運営も見られません。ほかの人には教えないでください。</span></label>
         <label className="popField">パスワード（確認のため、もう一度）<input type="password" value={form.pw2} onChange={e=>set("pw2",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/></label>
       </section>
       <section className="popCard">
