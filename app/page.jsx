@@ -76,6 +76,14 @@ export default function Page(){
   const [adminOpen,setAdminOpen]=useState(false);
   const [anchor,setAnchor]=useState("");
   const [busy,setBusy]=useState(true);
+  // This account's login ID, read from the signed-in session (undefined until known, null if none yet).
+  const [loginId,setLoginId]=useState(undefined);
+
+  useEffect(()=>{
+    if(!supabase) return;
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>setLoginId(loginIdOf(session?.user)));
+    return ()=>subscription.unsubscribe();
+  },[]);
 
   useEffect(()=>{(async()=>{
     if(!supabase){setBusy(false);return;}
@@ -243,7 +251,10 @@ export default function Page(){
   }
 
   async function logout(){
-    if(!window.confirm("ログアウトすると、この端末からは同じアカウントに戻れなくなります。本当にログアウトしますか？")) return;
+    const text=loginId
+      ? `ログアウトします。またログインID「${loginId}」とパスワードで入れます（別のブラウザでも入れます）。よろしいですか？`
+      : "ログアウトすると、この端末からは同じアカウントに戻れなくなります。本当にログアウトしますか？";
+    if(!window.confirm(text)) return;
     await signOutAndReset();
   }
 
@@ -373,6 +384,13 @@ export default function Page(){
     </main>;
   }
 
+  // SPEC v0.4 3-1: right after the invite code, the login ID must be registered before anything else.
+  if(profile && loginId===null){
+    return <main className="appStage"><section className="app">
+      <LoginSetup onDone={id=>setLoginId(id)}/>
+    </section></main>;
+  }
+
   if(profile && !profile.name){
     return <main className="appStage"><section className="app">
       <div className="popPage popScreen">
@@ -395,7 +413,7 @@ export default function Page(){
         {tab==="people"&&<People ctx={ctx} others={others}/>}
         {tab==="community"&&<Community ctx={ctx}/>}
         {tab==="videos"&&<Videos ctx={ctx}/>}
-        {tab==="me"&&<Me ctx={ctx} tagOptions={tagOptions} logout={logout} afterWithdraw={signOutAndReset} openAdmin={()=>setAdminOpen(true)} profile={profile} saveProfile={saveProfile} message={message}/>}
+        {tab==="me"&&<Me loginId={loginId} ctx={ctx} tagOptions={tagOptions} logout={logout} afterWithdraw={signOutAndReset} openAdmin={()=>setAdminOpen(true)} profile={profile} saveProfile={saveProfile} message={message}/>}
       </>}
       <nav className="bottomNav" aria-label="メインメニュー">
         {navItems.map(([id,label,icon])=><button key={id} className={!adminOpen&&tab===id?"active":""} aria-current={!adminOpen&&!detail&&tab===id?"page":undefined} onClick={()=>go(id)}>
@@ -1065,20 +1083,13 @@ function PopChoice({label,value,onChange,options}){
 // My page
 // ---------------------------------------------------------------------------
 
-function Me({ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,message}){
+function Me({loginId,ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,message}){
   const [editing,setEditing]=useState(false);
   const [withdrawing,setWithdrawing]=useState(false);
   const [loginSetup,setLoginSetup]=useState(false);
-  const [loginId,setLoginId]=useState(undefined);
   const [loginNotice,setLoginNotice]=useState("");
   const person=toPerson(profile||{});
-  useEffect(()=>{
-    let alive=true;
-    supabase.rpc("my_login_id").then(({data,error})=>{if(alive)setLoginId(error?null:data||null);});
-    return ()=>{alive=false;};
-  },[profile?.id]);
 
-  if(loginSetup==="register") return <LoginSetup onBack={()=>setLoginSetup(false)} onDone={id=>{setLoginId(id);setLoginSetup(false);setLoginNotice("登録しました。ほかのブラウザや端末からも、このIDとパスワードで入れます。");}}/>;
   if(loginSetup==="password"||loginSetup==="answer") return <LoginChange kind={loginSetup} loginId={loginId} onBack={()=>setLoginSetup(false)} onDone={msg=>{setLoginSetup(false);setLoginNotice(msg);}}/>;
 
   if(withdrawing) return <Withdraw ctx={ctx} onBack={()=>setWithdrawing(false)} onDone={afterWithdraw}/>;
@@ -1106,11 +1117,13 @@ function Me({ctx,tagOptions,logout,afterWithdraw,openAdmin,profile,saveProfile,m
 }
 
 // ---------------------------------------------------------------------------
-// ログインIDとパスワード (SPEC v0.3 3-1). Optional; minors the same as adults. No email is collected:
+// ログインIDとパスワード (SPEC v0.4 3-1). Required right after the invite code; minors the same as adults. No email is collected:
 // the account gets a hidden address <id>@LOGIN_DOMAIN that only the sign-in uses.
 // ---------------------------------------------------------------------------
 const LOGIN_DOMAIN="login.saikai-awaits.invalid";
 const loginEmail=id=>`${id.trim().toLowerCase()}@${LOGIN_DOMAIN}`;
+// The login ID of a signed-in user, or null when none is registered yet.
+const loginIdOf=user=>{const e=user?.email||"";return e.endsWith("@"+LOGIN_DOMAIN)?e.slice(0,-LOGIN_DOMAIN.length-1):null;};
 // Years for the secret question (newest first).
 function answerYears(){const y=new Date().getFullYear();return Array.from({length:y-1925},(_,k)=>y-k);}
 
@@ -1124,22 +1137,15 @@ async function accountLogin(body){
 }
 
 function LoginCard({loginId,notice,onOpen}){
-  if(loginId===undefined) return null;
+  if(!loginId) return null;
   return <section className="popCard">
-    <h2>ほかの端末から入れるようにする</h2>
+    <h2>ログインID</h2>
     {notice&&<p className="popWarn" role="status">{notice}</p>}
-    {loginId
-      ? <>
-          <p className="popNote">登録済み：ID <b>{loginId}</b></p>
-          <div className="popMeBar">
-            <button className="popSmallBtn ghost" onClick={()=>onOpen("password")}>パスワードを変える</button>
-            <button className="popSmallBtn ghost" onClick={()=>onOpen("answer")}>秘密の質問の答えを変える</button>
-          </div>
-        </>
-      : <>
-          <p className="popNote">ログインIDとパスワードを登録すると、ほかのブラウザやスマホからも、このアカウントに入れます。登録しないままだと、このブラウザでしか使えません。</p>
-          <button className="popSmallBtn" onClick={()=>onOpen("register")}>登録する</button>
-        </>}
+    <p className="popNote">登録済み：ID <b>{loginId}</b>（ほかのブラウザや端末からも、このIDとパスワードで入れます）</p>
+    <div className="popMeBar">
+      <button className="popSmallBtn ghost" onClick={()=>onOpen("password")}>パスワードを変える</button>
+      <button className="popSmallBtn ghost" onClick={()=>onOpen("answer")}>秘密の質問の答えを変える</button>
+    </div>
   </section>;
 }
 
@@ -1211,7 +1217,8 @@ function LoginChange({kind,loginId,onBack,onDone}){
   </div>;
 }
 
-function LoginSetup({onBack,onDone}){
+// Shown right after the invite code (and to anyone still without an ID); there is no way to skip it.
+function LoginSetup({onDone}){
   const years=answerYears();
   const [form,setForm]=useState({id:"",pw:"",pw2:"",year:"",month:""});
   const [busy,setBusy]=useState(false);
@@ -1242,9 +1249,9 @@ function LoginSetup({onBack,onDone}){
 
   return <div className="popPage popScreen">
     <Confetti/>
-    <header className="popTopBar"><button onClick={onBack} aria-label="戻る">‹</button></header>
     <form className="popForm popStack" onSubmit={submit}>
-      <h1 className="popName">ほかの端末から入れるようにする</h1>
+      <h1 className="popName">ログインIDを決めましょう</h1>
+      <p className="popNote">次からは、このIDとパスワードで入ります。ほかのブラウザやスマホからも入れます。決めるまで、先へは進めません。</p>
       <section className="popCard">
         <label className="popField">ログインID<input value={form.id} onChange={e=>set("id",e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={20} required/><span className="popHint">半角の英字と数字で4〜20文字。ほかの人には見えません。</span></label>
         <label className="popField">パスワード<input type="password" value={form.pw} onChange={e=>set("pw",e.target.value)} autoComplete="new-password" minLength={8} maxLength={72} required/><span className="popHint">8文字以上。運営も見られません。ほかの人には教えないでください。</span></label>
