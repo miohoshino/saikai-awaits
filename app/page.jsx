@@ -64,6 +64,7 @@ export default function Page(){
   const [gateMode,setGateMode]=useState("invite");
   const [login,setLogin]=useState({id:"",pw:""});
   const [recover,setRecover]=useState({id:"",year:"",month:"",pw:"",pw2:""});
+  const [reentry,setReentry]=useState({code:"",checked:false,loginId:null,newId:"",year:"",month:"",pw:"",pw2:""});
   const [clubs,setClubs]=useState([]);
   const [clubMembers,setClubMembers]=useState([]);
   const [profile,setProfile]=useState(null);
@@ -181,9 +182,40 @@ export default function Page(){
     const uid=data.user.id;
     const member=await loadProfile(uid);
     if(!member){await supabase.auth.signOut().catch(()=>{});setBusy(false);setMessage("このアカウントは使えなくなっています。");return;}
-    setUserId(uid); setLogin({id:"",pw:""}); setRecover({id:"",year:"",month:"",pw:"",pw2:""}); setGateMode("invite");
+    setUserId(uid); setLogin({id:"",pw:""}); setRecover({id:"",year:"",month:"",pw:"",pw2:""}); setReentry({code:"",checked:false,loginId:null,newId:"",year:"",month:"",pw:"",pw2:""}); setGateMode("invite");
     await loadAll(uid);
     setBusy(false);
+  }
+
+  // 運営's re-entry code (SPEC 4-7): check the code, then a new password (and a login ID if none yet).
+  async function checkReentryCode(){
+    if(!reentry.code.trim()) return;
+    setBusy(true); setMessage("");
+    const res=await accountLogin({action:"code_check",code:reentry.code.trim()});
+    setBusy(false);
+    if(res.error){setMessage(res.error==="invalid_code"?"コードが違うか、使えなくなっています（24時間で切れ、1回しか使えません）。":"うまくいきませんでした。時間をおいてもう一度お試しください。");return;}
+    setReentry(f=>({...f,checked:true,loginId:res.data.login_id||null}));
+  }
+
+  async function useReentryCode(){
+    const f=reentry;
+    const newId=f.newId.trim().toLowerCase();
+    if(!f.loginId){
+      if(!/^[a-z0-9]{4,20}$/.test(newId)){setMessage("ログインIDは、半角の英字と数字で4〜20文字にしてください。");return;}
+      if(!f.year||!f.month){setMessage("秘密の質問の答え（年と月）を選んでください。");return;}
+    }
+    if(f.pw.length<8){setMessage("新しいパスワードは8文字以上にしてください。");return;}
+    if(f.pw!==f.pw2){setMessage("2つのパスワードが同じではありません。");return;}
+    setBusy(true); setMessage("");
+    const body={action:"code_use",code:f.code.trim(),password:f.pw};
+    if(!f.loginId){body.login_id=newId;body.answer=`${f.year}-${String(f.month).padStart(2,"0")}`;}
+    const res=await accountLogin(body);
+    if(res.error){
+      setBusy(false);
+      setMessage({invalid_code:"コードが使えなくなっています。運営にもう一度出してもらってください。",id_taken:"このIDはほかの人が使っています。別のIDにしてください。",invalid_id:"ログインIDは、半角の英字と数字で4〜20文字にしてください。",invalid_password:"新しいパスワードは8〜72文字にしてください。"}[res.error]||"うまくいきませんでした。時間をおいてもう一度お試しください。");
+      return;
+    }
+    await signInWithId(res.data.login_id,f.pw,"パスワードは決まりました。「IDとパスワードでログイン」から入ってください。");
   }
 
   // Forgot password: login ID + secret answer → new password (SPEC 3-1; 10 wrong in a row lock it for 3 hours).
@@ -277,6 +309,34 @@ export default function Page(){
               <button disabled={busy||!invite.trim()}>{busy?"確認中…":"入る"}</button>
               {message&&<div className="gateMessage" role="alert">{message}</div>}
             </form>
+          : gateMode==="code"
+          ? <form className="gateCode" onSubmit={e=>{e.preventDefault();reentry.checked?useReentryCode():checkReentryCode();}}>
+              <b className="gateFormTitle">運営からもらったコードで入る</b>
+              <label htmlFor="reCode">入り直し用のコード</label>
+              <input id="reCode" value={reentry.code} onChange={e=>setReentry(f=>({...f,code:e.target.value,checked:false}))} placeholder="XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus/>
+              {reentry.checked&&(reentry.loginId
+                ? <p className="gateHint">あなたのログインID：<b>{reentry.loginId}</b>　新しいパスワードを決めてください。</p>
+                : <>
+                    <p className="gateHint">まだログインIDがありません。ここで決めてください。ほかの人には見えません。</p>
+                    <label htmlFor="reId">ログインID（半角の英字と数字で4〜20文字）</label>
+                    <input id="reId" name="username" value={reentry.newId} onChange={e=>setReentry(f=>({...f,newId:e.target.value}))} autoComplete="username" autoCapitalize="none" spellCheck={false}/>
+                    <label>秘密の質問：あなたが西海市に初めて来た年月は？</label>
+                    <div className="gateAnswer">
+                      <select value={reentry.year} onChange={e=>setReentry(f=>({...f,year:e.target.value}))} aria-label="年"><option value="">年</option>{answerYears().map(y=><option key={y} value={y}>{y}年</option>)}</select>
+                      <select value={reentry.month} onChange={e=>setReentry(f=>({...f,month:e.target.value}))} aria-label="月"><option value="">月</option>{Array.from({length:12},(_,k)=><option key={k+1} value={k+1}>{k+1}月</option>)}</select>
+                    </div>
+                    <small className="gateHint">西海市生まれの人は生まれた年月、住んでいない人は初めて訪れた年月です。</small>
+                  </>)}
+              {reentry.checked&&<>
+                {reentry.loginId&&<input type="text" name="username" value={reentry.loginId} autoComplete="username" readOnly hidden/>}
+                <label htmlFor="rePw">新しいパスワード（8文字以上）</label>
+                <input id="rePw" type="password" value={reentry.pw} onChange={e=>setReentry(f=>({...f,pw:e.target.value}))} autoComplete="new-password"/>
+                <label htmlFor="rePw2">新しいパスワード（確認のため、もう一度）</label>
+                <input id="rePw2" type="password" value={reentry.pw2} onChange={e=>setReentry(f=>({...f,pw2:e.target.value}))} autoComplete="new-password"/>
+              </>}
+              <button disabled={busy||!reentry.code.trim()}>{busy?"確認中…":reentry.checked?"決めて入る":"次へ"}</button>
+              {message&&<div className="gateMessage" role="alert">{message}</div>}
+            </form>
           : gateMode==="recover"
           ? <form className="gateCode" onSubmit={e=>{e.preventDefault();recoverWithAnswer();}}>
               <b className="gateFormTitle">パスワードを決め直す</b>
@@ -304,7 +364,8 @@ export default function Page(){
               {message&&<div className="gateMessage" role="alert">{message}</div>}
             </form>}
         {gateMode==="login"&&<button type="button" className="gateSwitch" onClick={()=>{setMessage("");setRecover(f=>({...f,id:login.id}));setGateMode("recover");}}>パスワードを忘れた方</button>}
-        {gateMode==="recover"&&<button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode("login");}}>IDとパスワードでログイン</button>}
+        {gateMode==="recover"&&<button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode("code");}}>運営からコードをもらった方</button>}
+        {(gateMode==="recover"||gateMode==="code")&&<button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode("login");}}>IDとパスワードでログイン</button>}
         <button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode(m=>m==="invite"?"login":"invite");}}>
           {gateMode==="invite"?"IDとパスワードでログイン":"招待コードで入る（はじめての方）"}
         </button>

@@ -326,11 +326,17 @@ function MemberManager({onChanged,selfId}){
   const [members,setMembers]=useState([]);
   const [error,setError]=useState("");
   const [busyId,setBusyId]=useState(null);
+  const [codes,setCodes]=useState({});
+  const [issued,setIssued]=useState(null);
 
   async function load(){
-    const {data,error}=await supabase.from("members").select("id,name,area,role,is_minor,visible,created_at").order("created_at",{ascending:false});
+    const [{data,error},c]=await Promise.all([
+      supabase.from("members").select("id,name,area,role,is_minor,visible,created_at").order("created_at",{ascending:false}),
+      supabase.rpc("admin_reentry_codes")
+    ]);
     if(error){setError("会員を読み込めませんでした。");return;}
     setMembers(data||[]);
+    setCodes(Object.fromEntries((c.data||[]).map(x=>[x.member_id,x.expires_at])));
   }
   useEffect(()=>{load();},[]);
 
@@ -356,6 +362,17 @@ function MemberManager({onChanged,selfId}){
     run(m.id,()=>supabase.rpc("admin_set_member_visible",{p_member:m.id,p_visible:!m.visible}));
   }
 
+  // 入り直し用のコード (SPEC 4-7): one-time, 24 hours. Shown here once; only its hash is kept.
+  async function issueCode(m){
+    if(!window.confirm(`「${nameOf(m)}」さんの入り直し用のコードを出しますか？
+本人であることを確かめてから渡してください。前に出したコードは使えなくなります。`)) return;
+    setBusyId(m.id);
+    const {data,error}=await supabase.rpc("admin_issue_reentry_code",{p_member:m.id});
+    setBusyId(null);
+    if(error||!data?.code){setError("コードを出せませんでした。");return;}
+    setError(""); setIssued({name:nameOf(m),code:data.code,expires_at:data.expires_at}); await load();
+  }
+
   function remove(m){
     if(!window.confirm(`「${nameOf(m)}」を削除しますか？\nアカウント、プロフィール、所属がすべて消え、この人はもう入れなくなります。`)) return;
     if(!window.confirm("本当に削除しますか？元には戻せません。")) return;
@@ -364,14 +381,22 @@ function MemberManager({onChanged,selfId}){
 
   return <>
     {error&&<div className="inlineMessage">{error}</div>}
+    {issued&&<div className="inviteCreated">
+      <small>{issued.name}さんの入り直し用のコード（{formatDateTime(issued.expires_at)}まで・1回限り）</small>
+      <strong>{issued.code}</strong>
+      <button className="secondaryCta" onClick={()=>navigator.clipboard?.writeText(issued.code)}>コピー</button>
+      <small>この画面を閉じると、もう表示されません。本人に直接伝えてください。入口画面の「パスワードを忘れた方」→「運営からコードをもらった方」で使います。</small>
+      <button className="secondaryCta" onClick={()=>setIssued(null)}>閉じる</button>
+    </div>}
     <div className="adminList">{members.map(m=><article key={m.id} className={"inviteRow adminRow"+(m.visible?"":" inactive")}>
       <div>
         <b>{m.name||"名前未設定"}{m.is_minor&&<span className="minorBadge">未成年</span>}{!m.visible&&<span className="adminStatus">非表示</span>}</b>
-        <small>{m.role==="admin"?"運営 · ":""}{m.area||"地区未設定"} · {formatDateTime(m.created_at)}登録{m.id===selfId?" · あなた":""}</small>
+        <small>{m.role==="admin"?"運営 · ":""}{m.area||"地区未設定"} · {formatDateTime(m.created_at)}登録{m.id===selfId?" · あなた":""}{codes[m.id]?` · コード発行中（${formatDateTime(codes[m.id])}まで）`:""}</small>
       </div>
       <div className="adminActions">
         <button className="secondaryCta" disabled={busyId===m.id} onClick={()=>toggleMinor(m)}>{m.is_minor?"マークを外す":"未成年にする"}</button>
         {m.id!==selfId&&<>
+          <button className="secondaryCta" disabled={busyId===m.id} onClick={()=>issueCode(m)}>入り直し用のコード</button>
           <button className="secondaryCta" disabled={busyId===m.id} onClick={()=>toggleVisible(m)}>{m.visible?"非表示にする":"表示に戻す"}</button>
           <button className="secondaryCta dangerCta" disabled={busyId===m.id} onClick={()=>remove(m)}>削除</button>
         </>}
