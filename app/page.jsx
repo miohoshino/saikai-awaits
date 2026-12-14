@@ -380,6 +380,7 @@ export default function Page(){
         <button type="button" className="gateSwitch" onClick={()=>{setMessage("");setGateMode(m=>m==="invite"?"login":"invite");}}>
           {gateMode==="invite"?"IDとパスワードでログイン":"招待コードで入る（はじめての方）"}
         </button>
+        <LegalLinks/>
       </section>
     </main>;
   }
@@ -1220,7 +1221,7 @@ function LoginChange({kind,loginId,onBack,onDone}){
 // Shown right after the invite code (and to anyone still without an ID); there is no way to skip it.
 function LoginSetup({onDone}){
   const years=answerYears();
-  const [form,setForm]=useState({id:"",pw:"",pw2:"",year:"",month:""});
+  const [form,setForm]=useState({id:"",pw:"",pw2:"",year:"",month:"",agree:false});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const set=(k,v)=>setForm(f=>({...f,[k]:v}));
@@ -1232,6 +1233,7 @@ function LoginSetup({onDone}){
     if(form.pw.length<8){setError("パスワードは8文字以上にしてください。");return;}
     if(form.pw!==form.pw2){setError("2つのパスワードが同じではありません。");return;}
     if(!form.year||!form.month){setError("秘密の質問の答え（年と月）を選んでください。");return;}
+    if(!form.agree){setError("利用規約とプライバシーポリシーを読んで、同意のチェックを入れてください。");return;}
     setBusy(true); setError("");
     const answer=`${form.year}-${String(form.month).padStart(2,"0")}`;
     const res=await accountLogin({action:"register",login_id:id,password:form.pw,answer});
@@ -1266,6 +1268,10 @@ function LoginSetup({onDone}){
         </div>
         <p className="popHint">西海市生まれの人は生まれた年月、住んでいない人は初めて訪れた年月を選んでください。パスワードを忘れたときに使います。答えは本人以外（運営も含む）見られません。</p>
       </section>
+      <section className="popCard">
+        <label className="loginAgree"><input type="checkbox" checked={form.agree} onChange={e=>set("agree",e.target.checked)}/>
+          <span><a href="/terms" target="_blank" rel="noopener">利用規約</a>と<a href="/privacy" target="_blank" rel="noopener">プライバシーポリシー</a>を読んで、同意します</span></label>
+      </section>
       {error&&<p className="popWarn" role="alert">{error}</p>}
       <button className="popBtn" disabled={busy}>{busy?"登録しています…":"登録する"}</button>
     </form>
@@ -1276,7 +1282,13 @@ function MeFooter({logout,withdraw}){
   return <>
     <button className="popLogout" onClick={logout}>ログアウト</button>
     <button className="popWithdrawLink" onClick={withdraw}>退会する</button>
+    <LegalLinks/>
   </>;
+}
+
+// 利用規約・プライバシーポリシー (SPEC v0.5 3-1): readable without signing in.
+function LegalLinks(){
+  return <nav className="legalFooter"><a href="/terms">利用規約</a><a href="/privacy">プライバシーポリシー</a></nav>;
 }
 
 // 退会 (SPEC 4-6). Clubs where I am the only admin need a new admin chosen from their other

@@ -443,3 +443,24 @@ body{background:#edf2f5}
 .gateCode select{font:inherit;width:100%;padding:12px;border:2px solid #d8e7f0;border-radius:14px;background:#fff;color:#0d2b4e}
 .gateCode select:focus-visible{outline:3px solid #ffcf2e;outline-offset:2px}
 .gateHint{font-size:11px;color:#5b6f82;line-height:1.6;margin-top:-4px}
+
+/* 利用規約・プライバシーポリシー (SPEC v0.5 3-1) */
+.legalPage{min-height:100vh;background:#cdeffd;color:#0d2b4e;padding:18px 18px 40px;font-family:var(--font-zen-maru),sans-serif}
+.legalNav{max-width:720px;margin:0 auto;display:flex;gap:18px;flex-wrap:wrap}
+.legalNav a{color:#0d2b4e;font-weight:900;font-size:14px;text-underline-offset:3px}
+.legalLinks{justify-content:center;margin-top:20px}
+.legalBody{max-width:720px;margin:14px auto 0;background:#fff;border-radius:22px;padding:22px 20px;line-height:1.8;font-size:15px}
+.legalBody h1{font-family:var(--font-dela),sans-serif;font-weight:400;font-size:24px;margin:0 0 14px}
+.legalBody h2{font-size:18px;margin:26px 0 8px;padding-top:12px;border-top:2px dashed #cdeffd}
+.legalBody h3{font-size:16px;margin:16px 0 6px}
+.legalBody p{margin:8px 0}
+.legalBody ul,.legalBody ol{margin:6px 0;padding-left:1.4em}
+.legalTable{overflow-x:auto;margin:10px 0}
+.legalTable table{border-collapse:collapse;min-width:100%;font-size:13px;line-height:1.6}
+.legalTable th,.legalTable td{border:1px solid #b9dff0;padding:6px 8px;text-align:left;vertical-align:top}
+.legalTable th{background:#eef9fe}
+.legalFooter{display:flex;justify-content:center;gap:16px;margin-top:14px}
+.legalFooter a{color:inherit;font-size:12px;opacity:.8;text-underline-offset:3px}
+.loginAgree{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.6;text-align:left}
+.loginAgree input{width:20px;height:20px;margin-top:2px;flex:none}
+.loginAgree a{color:inherit;font-weight:900}
