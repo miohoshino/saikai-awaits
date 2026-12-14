@@ -223,8 +223,9 @@ body{background:#edf2f5}
 .cardCover{height:62px;border-radius:9px}
 
 /* Pop page (club page; new design, docs/mockups/redesign-v1.html) */
-.popPage{--sky:#cdeffd;--ink:#0d2b4e;--pink:#ff4f9a;--sun:#ffcf2e;--leaf:#1fb57a;--muted:#5d7690;position:relative;min-height:100%;background:var(--sky);color:var(--ink);padding:0 18px 32px;overflow:hidden}
-.popPage .confetti{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.popPage{--sky:#cdeffd;--ink:#0d2b4e;--pink:#ff4f9a;--sun:#ffcf2e;--leaf:#1fb57a;--muted:#5d7690;position:relative;min-height:100%;background:#c7ebf7 url("/images/bg-pop.jpg") center top/100% auto repeat-y;color:var(--ink);padding:0 18px 32px;overflow:hidden}
+/* ログイン後の背景は画像（2026-12-15 星野さん作）。入口画面の紙吹雪はそのまま */
+.popPage .confetti{display:none}
 .popTopBar{position:relative;display:flex;padding:14px 0 6px}
 .popTopBar button{width:40px;height:40px;border:0;border-radius:50%;background:#fff;color:var(--ink);font-size:24px;font-weight:900;line-height:1;cursor:pointer;box-shadow:0 3px 0 rgba(13,43,78,.08)}
 .popStack{position:relative;display:grid;gap:14px}
@@ -459,6 +460,7 @@ body{background:#edf2f5}
 .legalTable table{border-collapse:collapse;min-width:100%;font-size:13px;line-height:1.6}
 .legalTable th,.legalTable td{border:1px solid #b9dff0;padding:6px 8px;text-align:left;vertical-align:top}
 .legalTable th{background:#eef9fe}
+.legalTable th,.legalTable td{min-width:3.5em}
 .legalFooter{display:flex;justify-content:center;gap:16px;margin-top:14px}
 .legalFooter a{color:inherit;font-size:12px;opacity:.8;text-underline-offset:3px}
 .loginAgree{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.6;text-align:left}
