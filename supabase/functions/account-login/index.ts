@@ -21,8 +21,15 @@ export const LOGIN_DOMAIN = "login.saikai-awaits.invalid";
 const ID_RE = /^[a-z0-9]{4,20}$/;
 const ANSWER_RE = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 
+// Only the app's own pages may call this from a browser (release R4): the domain, the Vercel address and local development.
+const ALLOWED_ORIGINS = new Set([
+  "https://www.saikai-awaits.jp",
+  "https://saikai-awaits.jp",
+  "https://saikai-awaits-mocha.vercel.app",
+  "http://localhost:3000",
+]);
 const cors = {
-  "Access-Control-Allow-Origin": "*",
+  "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -154,6 +161,15 @@ async function recover(body: Record<string, unknown>) {
 }
 
 Deno.serve(async (req) => {
+  const origin = req.headers.get("Origin");
+  // A browser on some other site is turned away; calls without an Origin (not from a browser page) are unaffected.
+  if (origin && !ALLOWED_ORIGINS.has(origin)) return new Response(JSON.stringify({ error: "origin" }), { status: 403, headers: { "Content-Type": "application/json" } });
+  const res = await handle(req);
+  if (origin) res.headers.set("Access-Control-Allow-Origin", origin);
+  return res;
+});
+
+async function handle(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply({ error: "method" }, 405);
   let body: Record<string, unknown> = {};
@@ -169,4 +185,4 @@ Deno.serve(async (req) => {
     console.error(e);
     return reply({ error: "failed" }, 500);
   }
-});
+}
